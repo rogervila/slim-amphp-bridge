@@ -9,6 +9,7 @@ use Amp\Http\Server\ClientException;
 use Amp\Http\Server\Request;
 use Amp\Http\Server\RequestHandler;
 use Amp\Http\Server\Response;
+use Closure;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\LoggerInterface;
 use Throwable;
@@ -20,6 +21,8 @@ final class SlimAmphpBridge implements RequestHandler
         private readonly Psr7RequestMapper $requestMapper,
         private readonly Psr7ResponseMapper $responseMapper,
         private readonly LoggerInterface $logger,
+        /** @var (Closure(Throwable): Response)|null */
+        private readonly ?Closure $fallbackResponse = null,
     ) {
     }
 
@@ -34,6 +37,10 @@ final class SlimAmphpBridge implements RequestHandler
             throw $exception;
         } catch (Throwable $exception) {
             $this->logger->error('Slim request failed', ['exception' => $exception]);
+
+            if ($this->fallbackResponse !== null) {
+                return ($this->fallbackResponse)($exception);
+            }
 
             return new Response(
                 HttpStatus::INTERNAL_SERVER_ERROR,

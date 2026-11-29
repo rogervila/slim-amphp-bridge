@@ -189,6 +189,53 @@ appropriate.
 Keep user data and request state in local variables or PSR-7 attributes. The
 application and its services can handle overlapping requests in the same process.
 
+## Server options
+
+`AmphpServerFactory::create()` builds a direct-access server: 1000 connections,
+10 connections per client IP (loopback excluded), 1000 concurrent requests,
+compression on. Use `createWithOptions()` with `ServerOptions` to change this.
+
+```php
+use Amp\Http\Server\Response;
+use Rogervila\SlimAmphpBridge\Bridge\AmphpServerFactory;
+use Rogervila\SlimAmphpBridge\Bridge\ServerOptions;
+
+$server = AmphpServerFactory::createWithOptions(
+    $applicationFactory,
+    '0.0.0.0',
+    8080,
+    new ServerOptions(
+        connectionLimitPerIp: null,   // behind a load balancer
+        concurrencyLimit: null,
+        compression: false,
+        bodySizeLimit: 4 * 1024 * 1024,
+        // serverSocketFactory: Amp\Cluster\Cluster::getServerSocketFactory(),
+        // errorHandler: new MyErrorHandler(),
+        // middleware: [new MyMiddleware()],
+        fallbackResponse: static fn (Throwable $e): Response => new Response(
+            500,
+            ['Content-Type' => 'text/xml'],
+            '<error/>',
+        ),
+    ),
+    $logger,
+);
+```
+
+Behind a load balancer every connection comes from the balancer address, so the
+default per-IP limit caps the whole service. Set `connectionLimitPerIp: null`.
+
+To build the `SocketHttpServer` yourself, expose it and pass it to
+`AmphpServerFactory::fromSocketHttpServer($server, $applicationFactory, $logger)`.
+`SlimAmphpBridge` also accepts an optional fallback response closure, and
+`AmphpServer` an optional `Amp\Http\Server\ErrorHandler`.
+
+## Changelog
+
+Unreleased: add `ServerOptions`, `AmphpServerFactory::createWithOptions()` and
+`fromSocketHttpServer()`, injectable error handler and fallback response. No
+breaking changes.
+
 ## Checks
 
 ```sh

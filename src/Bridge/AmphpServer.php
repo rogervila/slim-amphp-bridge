@@ -8,6 +8,7 @@ use Amp\Cancellation;
 use Amp\CancelledException;
 use Amp\DeferredFuture;
 use Amp\Http\Server\DefaultErrorHandler;
+use Amp\Http\Server\ErrorHandler;
 use Amp\Http\Server\HttpServerStatus;
 use Amp\Http\Server\RequestHandler;
 use Amp\Http\Server\SocketHttpServer;
@@ -20,12 +21,13 @@ final class AmphpServer
     public function __construct(
         private readonly SocketHttpServer $server,
         private readonly RequestHandler $requestHandler,
+        private readonly ?ErrorHandler $errorHandler = null,
     ) {
     }
 
     public function start(): void
     {
-        $this->server->start($this->requestHandler, new DefaultErrorHandler());
+        $this->server->start($this->requestHandler, $this->errorHandler ?? new DefaultErrorHandler());
         $this->stopped = new DeferredFuture();
     }
 
