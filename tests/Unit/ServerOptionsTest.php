@@ -36,7 +36,7 @@ use function Amp\ByteStream\buffer;
 
 final class ServerOptionsTest extends TestCase
 {
-    public function testDefaultsMatchLegacyDirectAccessBehaviour(): void
+    public function testDefaultsMatchDirectAccessBehaviourOfCreate(): void
     {
         $options = new ServerOptions();
 
@@ -117,7 +117,7 @@ final class ServerOptionsTest extends TestCase
             static fn (Throwable $e): Response => new Response(
                 HttpStatus::INTERNAL_SERVER_ERROR,
                 ['Content-Type' => 'text/xml'],
-                '<fault>' . $e->getMessage() . '</fault>',
+                '<error>' . $e->getMessage() . '</error>',
             ),
         );
 
@@ -129,7 +129,7 @@ final class ServerOptionsTest extends TestCase
 
         self::assertSame(500, $response->getStatus());
         self::assertSame('text/xml', $response->getHeader('Content-Type'));
-        self::assertSame('<fault>boom</fault>', buffer($response->getBody()));
+        self::assertSame('<error>boom</error>', buffer($response->getBody()));
     }
 
     private function appFactory(): ApplicationFactoryInterface

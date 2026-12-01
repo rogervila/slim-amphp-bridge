@@ -149,4 +149,34 @@ final class ResponseAsTest extends TestCase
         self::assertSame('123', $result->getHeaderLine('X-Request-Id'));
         self::assertSame('old', (string) $response->getBody());
     }
+
+    public function testXmlUsesTextXmlUtf8ByDefaultAndKeepsTheStatus(): void
+    {
+        $response = (new Psr17Factory())->createResponse(202)->withHeader('Content-Length', '3');
+
+        $result = ResponseAs::xml($response, '<a/>');
+
+        self::assertSame(202, $result->getStatusCode());
+        self::assertSame(['text/xml; charset=utf-8'], $result->getHeader('Content-Type'));
+        self::assertSame('<a/>', (string) $result->getBody());
+        self::assertFalse($result->hasHeader('Content-Length'));
+    }
+
+    public function testXmlSetsTheStatusAndTheContentTypeExactlyAsGiven(): void
+    {
+        $body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\"/>";
+        $response = (new Psr17Factory())->createResponse()->withHeader('Content-Type', 'application/json');
+
+        $result = ResponseAs::xml($response, $body, 500, 'application/atom+xml;charset=UTF-8');
+
+        self::assertSame(500, $result->getStatusCode());
+        self::assertSame(['application/atom+xml;charset=UTF-8'], $result->getHeader('Content-Type'));
+        self::assertSame($body, (string) $result->getBody());
+    }
+
+    public function testXmlRejectsAStatusWithoutBody(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        ResponseAs::xml((new Psr17Factory())->createResponse(), '<a/>', 204);
+    }
 }

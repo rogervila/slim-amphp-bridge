@@ -20,29 +20,29 @@ final class Psr7MapperFidelityTest extends TestCase
 {
     public function testQueryKeyWithoutValueIsParsed(): void
     {
-        $result = $this->map('GET', 'http://example.test/ws?WSDL');
+        $result = $this->map('GET', 'http://example.test/api?flag');
 
-        self::assertSame(['WSDL' => ''], $result->getQueryParams());
-        self::assertSame('WSDL', $result->getServerParams()['QUERY_STRING']);
+        self::assertSame(['flag' => ''], $result->getQueryParams());
+        self::assertSame('flag', $result->getServerParams()['QUERY_STRING']);
     }
 
     public function testNonUtf8BodyBytesArePreserved(): void
     {
         $body = "<a>caf\xE9</a>\xFF\x00";
-        $result = $this->map('POST', 'http://example.test/ws', ['Content-Type' => 'text/xml'], $body);
+        $result = $this->map('POST', 'http://example.test/api', ['Content-Type' => 'text/xml'], $body);
 
         self::assertSame($body, (string) $result->getBody());
     }
 
     public function testHeaderValuesAreNotRewritten(): void
     {
-        $result = $this->map('POST', 'http://example.test/ws', [
+        $result = $this->map('POST', 'http://example.test/api', [
             'Content-Type' => 'text/xml;charset=UTF-8',
-            'SOAPAction' => '"urn:Foo"',
+            'X-Action' => '"urn:Foo"',
         ]);
 
         self::assertSame('text/xml;charset=UTF-8', $result->getHeaderLine('Content-Type'));
-        self::assertSame('"urn:Foo"', $result->getHeaderLine('SOAPAction'));
+        self::assertSame('"urn:Foo"', $result->getHeaderLine('X-Action'));
     }
 
     public function testResponseHeaderValuesAndBytesAreNotRewritten(): void

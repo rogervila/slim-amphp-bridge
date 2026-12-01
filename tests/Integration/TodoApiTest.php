@@ -36,7 +36,7 @@ final class TodoApiTest extends TestCase
         $this->server->stop();
     }
 
-    public function testTodoLifecycleUsesPlainJsonAcrossRequests(): void
+    public function testTodoLifecycleUsesPlainJsonOverSeveralRequests(): void
     {
         self::assertSame([], self::document($this->send('GET', '/todos'), 200));
 

@@ -1,0 +1,530 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+namespace Rogervila\SlimAmphpBridge\Bin\Load;
+
+use Amp\Cancellation;
+use Amp\CancelledException;
+use Amp\DeferredCancellation;
+use Amp\Http\Client\Connection\DefaultConnectionFactory;
+use Amp\Http\Client\Connection\UnlimitedConnectionPool;
+use Amp\Http\Client\HttpClient;
+use Amp\Http\Client\HttpClientBuilder;
+use Amp\Http\Client\Request;
+use Amp\Socket\ConnectContext;
+use Amp\Sync\LocalSemaphore;
+use Amp\TimeoutCancellation;
+use Revolt\EventLoop;
+use Throwable;
+
+use function Amp\async;
+use function Amp\delay;
+use function Amp\Future\await;
+use function array_map;
+use function array_sum;
+use function arsort;
+use function ceil;
+use function count;
+use function explode;
+use function file_get_contents;
+use function fwrite;
+use function getopt;
+use function hrtime;
+use function is_array;
+use function is_file;
+use function is_numeric;
+use function is_string;
+use function ksort;
+use function max;
+use function min;
+use function preg_match;
+use function round;
+use function sort;
+use function sprintf;
+use function str_contains;
+use function trim;
+
+(static function (): void {
+    $candidates = [];
+    $composerPath = $GLOBALS['_composer_autoload_path'] ?? null;
+    if (is_string($composerPath)) {
+        $candidates[] = $composerPath;
+    }
+    // Package checkout, then installed as vendor/<vendor>/<package>/bin.
+    $candidates[] = __DIR__ . '/../vendor/autoload.php';
+    $candidates[] = __DIR__ . '/../../../autoload.php';
+
+    foreach ($candidates as $candidate) {
+        if (is_file($candidate)) {
+            require $candidate;
+
+            return;
+        }
+    }
+
+    fwrite(STDERR, "Cannot find the Composer autoloader; run `composer install`.\n");
+
+    exit(2);
+})();
+
+const USAGE = <<<'TXT'
+    HTTP load generator (AmpPHP). Closed model by default: each of N virtual
+    users sends the next request as soon as the previous answer arrives. With
+    --rate it uses an open model: requests start at a fixed rate whatever the
+    server does, and latency is measured from the scheduled send time.
+
+    Usage: slim-amphp-load --url=URL [options]
+
+      --url=URL            Target URL (required)
+      --method=VERB        HTTP method (default GET, or POST when --body-file is set)
+      --body-file=PATH     File sent as request body
+      --header=H           "Name: value"; repeatable
+      --concurrency=N      Virtual users, 1..1024 (default 16); with --rate, the
+                           cap on requests in flight (default 1024)
+      --duration=SECONDS   Run time (default 10); ignored when --requests is set
+      --requests=N         Total number of requests instead of a duration
+      --rate=N             Open model: start N requests per second
+      --warmup=N[s|r]      Unmeasured warm-up: seconds for timed runs (default 2),
+                           requests for --requests runs (default min(100, N users));
+                           0 disables it
+      --timeout=SECONDS    Per-request timeout: TCP connect, TLS handshake,
+                           transfer and inactivity (default 10)
+      --help               This text
+
+    Exit codes: 0 = run completed, 1 = no request completed, 2 = usage error.
+
+    TXT;
+
+/**
+ * Mutable state of one run, shared by its virtual users (single event loop
+ * thread, only touched between awaits).
+ */
+final class Run
+{
+    /** Distinct error classes counted one by one; the rest go to "other". */
+    public const MAX_ERROR_CLASSES = 20;
+
+    /** @var list<array{float, int}> [latency seconds, status or 0 on error] */
+    public array $samples = [];
+
+    /** @var list<string> */
+    public array $errors = [];
+
+    /** @var array<string, int> error class => count (bounded) */
+    public array $errorClasses = [];
+
+    /** Requests answered after the stop signal (not measured). */
+    public int $late = 0;
+
+    /** Seconds from start to the stop signal or the last measured answer. */
+    public float $elapsed = 0.0;
+
+    public function __construct(public ?int $remaining)
+    {
+    }
+
+    public function record(float $latency, int $status, ?Throwable $error): void
+    {
+        $this->samples[] = [$latency, $status];
+        if ($error === null) {
+            return;
+        }
+
+        // Keep the first messages only: an error storm must not grow memory.
+        if (count($this->errors) < 10) {
+            $this->errors[] = $error::class . ': ' . $error->getMessage();
+        }
+
+        $class = $error::class;
+        if (!isset($this->errorClasses[$class]) && count($this->errorClasses) >= self::MAX_ERROR_CLASSES) {
+            $class = 'other';
+        }
+
+        $this->errorClasses[$class] = ($this->errorClasses[$class] ?? 0) + 1;
+    }
+
+    /**
+     * Takes one request from the budget; false when it is exhausted.
+     */
+    public function take(): bool
+    {
+        if ($this->remaining === null) {
+            return true;
+        }
+
+        if ($this->remaining <= 0) {
+            return false;
+        }
+
+        --$this->remaining;
+
+        return true;
+    }
+}
+
+function fail(string $message): never
+{
+    fwrite(STDERR, $message . "\n\n" . USAGE);
+
+    exit(2);
+}
+
+/**
+ * @param array<string, mixed> $options
+ */
+function option(array $options, string $name, string $default): string
+{
+    $value = $options[$name] ?? $default;
+
+    return is_string($value) ? $value : $default;
+}
+
+/**
+ * @param array<string, mixed> $options
+ */
+function number(array $options, string $name, string $default): float
+{
+    $value = option($options, $name, $default);
+    if (!is_numeric($value)) {
+        fail("--{$name} must be a number");
+    }
+
+    return (float) $value;
+}
+
+/**
+ * Sends one request and records its latency, measured from $scheduled (the
+ * intended send time in rate mode, the actual send time otherwise). One
+ * TimeoutCancellation bounds the whole exchange, body included.
+ *
+ * @param callable(): Request $factory
+ */
+function send(HttpClient $client, callable $factory, float $timeout, int $scheduled, Run $run, Cancellation $stop): void
+{
+    $cancellation = new TimeoutCancellation($timeout, sprintf('Request timed out after %.3f s', $timeout));
+    $error = null;
+    try {
+        $response = $client->request($factory(), $cancellation);
+        $response->getBody()->buffer($cancellation);
+        $status = $response->getStatus();
+    } catch (Throwable $e) {
+        $status = 0;
+        $error = $e;
+    }
+
+    if ($stop->isRequested()) {
+        // Answered after the stop signal: part of the drain, not of the run.
+        ++$run->late;
+
+        return;
+    }
+
+    $now = hrtime(true);
+    $run->record(($now - $scheduled) / 1e9, $status, $error);
+}
+
+/**
+ * Closed model: sends requests until $stop is cancelled or the request
+ * budget is exhausted, each as soon as the previous answer arrives.
+ *
+ * @param callable(): Request $factory
+ */
+function worker(HttpClient $client, callable $factory, float $timeout, Cancellation $stop, Run $run): void
+{
+    while (!$stop->isRequested() && $run->take()) {
+        send($client, $factory, $timeout, hrtime(true), $run, $stop);
+    }
+}
+
+/**
+ * Open model: schedules request i at start + i / $rate whatever happened to
+ * the previous ones, so a slow server cannot slow the arrival rate down
+ * (no coordinated omission). At most $maxInFlight requests are outstanding;
+ * when the cap is reached the next send waits, and that wait counts in its
+ * latency because latency starts at the scheduled time.
+ *
+ * @param callable(): Request $factory
+ * @param positive-int        $maxInFlight
+ */
+function scheduler(HttpClient $client, callable $factory, float $timeout, Cancellation $stop, Run $run, float $rate, int $maxInFlight, int $started): void
+{
+    $slots = new LocalSemaphore($maxInFlight);
+    $pending = [];
+    $interval = 1e9 / $rate;
+
+    for ($i = 0; !$stop->isRequested() && $run->take(); ++$i) {
+        $scheduled = $started + (int) round($i * $interval);
+        $wait = ($scheduled - hrtime(true)) / 1e9;
+        if ($wait > 0) {
+            try {
+                delay($wait, cancellation: $stop);
+            } catch (CancelledException) {
+                break;
+            }
+        }
+
+        $lock = $slots->acquire();
+        if ($stop->isRequested()) {
+            $lock->release();
+
+            break;
+        }
+
+        $id = $i;
+        $pending[$id] = async(static function () use ($client, $factory, $timeout, $scheduled, $run, $stop, $lock, &$pending, $id): void {
+            try {
+                send($client, $factory, $timeout, $scheduled, $run, $stop);
+            } finally {
+                $lock->release();
+                unset($pending[$id]);
+            }
+        });
+    }
+
+    await($pending);
+}
+
+/**
+ * @param list<float> $sorted ascending
+ */
+function percentile(array $sorted, float $p): float
+{
+    $count = count($sorted);
+    if ($count === 0) {
+        return 0.0;
+    }
+
+    return $sorted[max(0, min($count - 1, (int) ceil($p / 100 * $count) - 1))];
+}
+
+/**
+ * Runs the closed model with $concurrency virtual users, or the open model at
+ * $rate requests per second when $rate is set (the only fan-out, bounded).
+ * The clock stops at the stop signal (timed runs) or at the last measured
+ * answer (request budgets); answers that arrive while draining are not
+ * measured.
+ *
+ * @param callable(): Request $factory
+ * @param positive-int        $concurrency
+ */
+function run(HttpClient $client, callable $factory, int $concurrency, float $timeout, ?float $duration, ?int $requests, ?float $rate): Run
+{
+    $state = new Run($requests);
+    $deferred = new DeferredCancellation();
+    $stop = $deferred->getCancellation();
+
+    $started = hrtime(true);
+    $stoppedAt = null;
+    $timer = null;
+    if ($duration !== null) {
+        $timer = EventLoop::delay($duration, static function () use ($deferred, &$stoppedAt): void {
+            $stoppedAt = hrtime(true);
+            $deferred->cancel();
+        });
+    }
+
+    if ($rate !== null) {
+        scheduler($client, $factory, $timeout, $stop, $state, $rate, $concurrency, $started);
+    } else {
+        $futures = [];
+        for ($i = 0; $i < $concurrency; ++$i) {
+            $futures[] = async(worker(...), $client, $factory, $timeout, $stop, $state);
+        }
+
+        await($futures);
+    }
+
+    if ($timer !== null) {
+        EventLoop::cancel($timer);
+    }
+
+    $state->elapsed = (($stoppedAt ?? hrtime(true)) - $started) / 1e9;
+
+    return $state;
+}
+
+/**
+ * Parses --warmup: a bare number is seconds for timed runs and requests for
+ * --requests runs; a `s` or `r` suffix forces the unit.
+ *
+ * @return array{?float, ?int} [seconds, requests]; both null = no warm-up
+ */
+function warmup(string $value, bool $requestBudget): array
+{
+    if (preg_match('/^(\d+(?:\.\d+)?)([sr]?)$/D', $value, $match) !== 1) {
+        fail('--warmup must be a number, optionally followed by s (seconds) or r (requests)');
+    }
+
+    $amount = (float) $match[1];
+    if ($amount <= 0) {
+        return [null, null];
+    }
+
+    $unit = $match[2] !== '' ? $match[2] : ($requestBudget ? 'r' : 's');
+
+    return $unit === 's' ? [$amount, null] : [null, max(1, (int) $amount)];
+}
+
+$options = getopt('', ['url:', 'method:', 'body-file:', 'header:', 'concurrency:', 'duration:', 'requests:', 'rate:', 'warmup:', 'timeout:', 'help']);
+if ($options === false || isset($options['help'])) {
+    echo USAGE;
+
+    exit($options === false ? 2 : 0);
+}
+
+$url = option($options, 'url', '');
+if ($url === '') {
+    fail('--url is required');
+}
+
+$body = null;
+$bodyFile = option($options, 'body-file', '');
+if ($bodyFile !== '') {
+    $body = is_file($bodyFile) ? file_get_contents($bodyFile) : false;
+    if ($body === false) {
+        fail('Cannot read body file ' . $bodyFile);
+    }
+}
+
+$method = option($options, 'method', $body === null ? 'GET' : 'POST');
+if ($method === '') {
+    fail('--method must not be empty');
+}
+
+$rate = isset($options['rate']) ? number($options, 'rate', '0') : null;
+if ($rate !== null && ($rate <= 0 || $rate > 100000)) {
+    fail('--rate must be between 0 and 100000 requests per second');
+}
+
+// Closed model: virtual users. Open model: cap on requests in flight.
+$concurrency = (int) number($options, 'concurrency', $rate === null ? '16' : '1024');
+if ($concurrency < 1 || $concurrency > 1024) {
+    fail('--concurrency must be between 1 and 1024');
+}
+
+$timeout = number($options, 'timeout', '10');
+if ($timeout <= 0) {
+    fail('--timeout must be positive');
+}
+
+$requests = isset($options['requests']) ? (int) number($options, 'requests', '0') : null;
+$duration = $requests === null ? number($options, 'duration', '10') : null;
+if ($requests !== null && $requests < 1) {
+    fail('--requests must be positive');
+}
+
+if ($duration !== null && $duration <= 0) {
+    fail('--duration must be positive');
+}
+
+[$warmupSeconds, $warmupRequests] = warmup(
+    option($options, 'warmup', $requests === null ? '2' : (string) min(100, $concurrency)),
+    $requests !== null,
+);
+
+$headerOptions = $options['header'] ?? [];
+$headerOptions = is_array($headerOptions) ? $headerOptions : [$headerOptions];
+$headers = [];
+foreach ($headerOptions as $header) {
+    if (!is_string($header) || !str_contains($header, ':')) {
+        fail('--header must look like "Name: value"');
+    }
+
+    [$name, $value] = explode(':', $header, 2);
+    $name = trim($name);
+    if ($name === '') {
+        fail('--header must look like "Name: value"');
+    }
+
+    $headers[$name] = trim($value);
+}
+
+$factory = static function () use ($url, $method, $headers, $body, $timeout): Request {
+    $request = new Request($url, $method);
+    // amphp applies timeouts per request (they override the connect context).
+    $request->setTcpConnectTimeout($timeout);
+    $request->setTlsHandshakeTimeout($timeout);
+    $request->setTransferTimeout($timeout);
+    $request->setInactivityTimeout($timeout);
+    $request->setHeaders($headers);
+    if ($body !== null) {
+        $request->setBody($body);
+    }
+
+    return $request;
+};
+
+// Connections are bounded by the number of virtual users (or the in-flight
+// cap in rate mode); keep-alive is reused.
+$client = (new HttpClientBuilder())
+    ->usingPool(new UnlimitedConnectionPool(new DefaultConnectionFactory(connectContext: (new ConnectContext())->withConnectTimeout($timeout))))
+    ->retry(0)
+    ->build();
+
+if ($warmupSeconds !== null || $warmupRequests !== null) {
+    run($client, $factory, $concurrency, $timeout, $warmupSeconds, $warmupRequests, $rate);
+}
+
+$state = run($client, $factory, $concurrency, $timeout, $duration, $requests, $rate);
+$elapsed = $state->elapsed;
+
+$samples = $state->samples;
+$errors = $state->errors;
+$latencies = array_map(static fn (array $s): float => $s[0], $samples);
+sort($latencies);
+
+$histogram = [];
+foreach ($samples as [, $status]) {
+    $key = $status === 0 ? 'error' : (string) $status;
+    $histogram[$key] = ($histogram[$key] ?? 0) + 1;
+}
+
+ksort($histogram);
+
+$total = count($samples);
+$errorCount = array_sum($state->errorClasses);
+echo sprintf("target       %s %s\n", $method, $url);
+echo sprintf("concurrency  %d\n", $concurrency);
+if ($rate !== null) {
+    echo sprintf("mode         open (fixed rate %.1f/s, latency from scheduled send time)\n", $rate);
+} else {
+    echo "mode         closed\n";
+}
+
+echo sprintf(
+    "warmup       %s\n",
+    $warmupSeconds !== null ? sprintf('%.2fs', $warmupSeconds) : ($warmupRequests !== null ? $warmupRequests . ' requests' : 'none'),
+);
+echo sprintf("requests     %d in %.2fs\n", $total, $elapsed);
+echo sprintf("rps          %.1f\n", $elapsed > 0 ? $total / $elapsed : 0.0);
+echo sprintf(
+    "latency ms   mean %.2f  p50 %.2f  p95 %.2f  p99 %.2f  max %.2f\n",
+    $total > 0 ? array_sum($latencies) / $total * 1000 : 0.0,
+    percentile($latencies, 50) * 1000,
+    percentile($latencies, 95) * 1000,
+    percentile($latencies, 99) * 1000,
+    $latencies === [] ? 0.0 : max($latencies) * 1000,
+);
+echo 'status       ';
+foreach ($histogram as $status => $count) {
+    echo sprintf('%s=%d ', $status, $count);
+}
+
+echo "\n";
+echo sprintf("errors       %d\n", $errorCount);
+if ($errors !== []) {
+    echo '  first: ' . $errors[0] . "\n";
+}
+
+arsort($state->errorClasses);
+foreach ($state->errorClasses as $class => $count) {
+    echo sprintf("  %-40s %d\n", $class, $count);
+}
+
+if ($state->late > 0) {
+    echo sprintf("drained      %d answers after the stop signal (not measured)\n", $state->late);
+}
+
+exit($total === 0 ? 1 : 0);
