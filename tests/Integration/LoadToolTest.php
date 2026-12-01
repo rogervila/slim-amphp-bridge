@@ -199,34 +199,42 @@ final class LoadToolTest extends TestCase
      */
     private static function runTool(array $args): array
     {
-        $process = proc_open(
-            [PHP_BINARY, self::BIN, ...$args],
-            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-            $pipes,
-        );
-        if ($process === false) {
-            throw new RuntimeException('Cannot start ' . self::BIN);
+        $outFile = tempnam(sys_get_temp_dir(), 'sab-out-');
+        $errFile = tempnam(sys_get_temp_dir(), 'sab-err-');
+        if ($outFile === false || $errFile === false) {
+            throw new RuntimeException('Cannot create temporary output files');
         }
 
-        stream_set_blocking($pipes[1], false);
-        stream_set_blocking($pipes[2], false);
-        $out = '';
-        $err = '';
-        $deadline = hrtime(true) + 30_000_000_000;
-        do {
-            delay(0.01);
-            $out .= (string) stream_get_contents($pipes[1]);
-            $err .= (string) stream_get_contents($pipes[2]);
-            $status = proc_get_status($process);
-        } while ($status['running'] && hrtime(true) < $deadline);
+        try {
+            $process = proc_open(
+                [PHP_BINARY, self::BIN, ...$args],
+                [1 => ['file', $outFile, 'w'], 2 => ['file', $errFile, 'w']],
+                $pipes,
+            );
+            if ($process === false) {
+                throw new RuntimeException('Cannot start ' . self::BIN);
+            }
 
-        $out .= (string) stream_get_contents($pipes[1]);
-        $err .= (string) stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        $code = $status['running'] ? -1 : $status['exitcode'];
-        proc_close($process);
+            $deadline = hrtime(true) + 30_000_000_000;
+            do {
+                delay(0.01);
+                $status = proc_get_status($process);
+            } while ($status['running'] && hrtime(true) < $deadline);
 
-        return [$code, $out, $err];
+            if ($status['running']) {
+                proc_terminate($process);
+            }
+
+            $code = $status['running'] ? -1 : $status['exitcode'];
+            proc_close($process);
+
+            $out = (string) file_get_contents($outFile);
+            $err = (string) file_get_contents($errFile);
+
+            return [$code, $out, $err];
+        } finally {
+            @unlink($outFile);
+            @unlink($errFile);
+        }
     }
 }
