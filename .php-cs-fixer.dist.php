@@ -7,5 +7,6 @@ $finder = PhpCsFixer\Finder::create()
     ->append([__FILE__, __DIR__ . '/bin/slim-amphp-load']);
 
 return (new PhpCsFixer\Config())
+    ->setUnsupportedPhpVersionAllowed(true)
     ->setRules(['@PSR12' => true])
     ->setFinder($finder);

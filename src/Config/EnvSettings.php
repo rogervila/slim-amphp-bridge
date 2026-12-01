@@ -341,6 +341,10 @@ final class EnvSettings
      */
     private static function cpuCores(): int
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            return max(1, (int) getenv('NUMBER_OF_PROCESSORS'));
+        }
+
         if (function_exists('Amp\\Cluster\\countCpuCores')) {
             return max(1, \Amp\Cluster\countCpuCores());
         }
