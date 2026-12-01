@@ -27,6 +27,19 @@ final class ResponseAs
         return self::content($response, $html, 'text/html; charset=utf-8', $status);
     }
 
+    /**
+     * XML body with the Content-Type set exactly as given (some XML clients
+     * compare the Content-Type byte for byte).
+     */
+    public static function xml(
+        ResponseInterface $response,
+        string $body,
+        ?int $status = null,
+        string $contentType = 'text/xml; charset=utf-8',
+    ): ResponseInterface {
+        return self::content($response, $body, $contentType, $status);
+    }
+
     public static function redirect(
         ResponseInterface $response,
         string|UriInterface $location,

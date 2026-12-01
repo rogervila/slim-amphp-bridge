@@ -1,7 +1,9 @@
 parameters:
     level: max
     phpVersion: 80200
+    tmpDir: var/cache/phpstan
     paths:
         - src
         - examples
         - tests
+        - bin/slim-amphp-load

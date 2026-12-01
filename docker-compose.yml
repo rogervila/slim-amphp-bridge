@@ -1,0 +1,28 @@
+# Disposable MySQL for the `database` test group. Never point tests at a shared or
+# production database: this server lives on tmpfs, is bound to 127.0.0.1 only and is
+# destroyed with the container. Credentials are obviously fake test values.
+#
+#   docker compose up -d --wait mysql
+#   composer test:database        # vendor/bin/phpunit --group database
+#   docker compose down
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: test
+      MYSQL_USER: test
+      MYSQL_PASSWORD: test
+      TZ: UTC
+    # Server keeps the MySQL 8 defaults (a non-empty sql_mode). The tests use them to
+    # prove the session mode is kept by default and changed only when configured.
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    ports:
+      - "127.0.0.1:33306:3306"
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-utest", "-ptest"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

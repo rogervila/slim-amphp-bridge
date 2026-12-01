@@ -2,3 +2,8 @@
 /vendor/
 *.lock
 tmp/
+.env
+/examples/platform/var/
+/.php-cs-fixer.cache
+/.phpunit.cache/
+/var/

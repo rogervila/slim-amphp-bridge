@@ -15,19 +15,95 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        php: ['8.2', '8.3', '8.4', '8.5']
+        php: ['8.2', '8.3', '8.4', '8.5', '8.6']
+    env:
+      # pcntl and posix do not exist on Windows; the signal and cluster
+      # tests that need them are skipped there.
+      PHP_EXTENSIONS: ${{ matrix.os == 'windows-latest' && 'dom, mbstring, sockets, xml, xmlwriter' || 'dom, mbstring, pcntl, posix, sockets, xml, xmlwriter' }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # Caches are speed-ups only: a cold or missing cache gives the same result.
+      # Compiled PHP extensions (mainly saves time on Windows).
+      - id: extensions-cache
+        uses: shivammathur/cache-extensions@0769e8b0c165c62888174c0fe66557ca1616ae45 # 1.15.12
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          key: php-extensions-v1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.extensions-cache.outputs.dir }}
+          key: ${{ steps.extensions-cache.outputs.key }}
+          restore-keys: ${{ steps.extensions-cache.outputs.key }}
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: dom, mbstring, xml, xmlwriter
+          extensions: ${{ env.PHP_EXTENSIONS }}
           coverage: none
           tools: composer:v2
       - run: composer validate --strict
-      - run: composer install --prefer-dist --no-interaction --no-progress
+      # Caches the Composer download cache per OS, PHP version and composer.json.
+      - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
+        with:
+          composer-options: --prefer-dist
+      # PHPStan result cache (tmpDir var/cache/phpstan) and the php-cs-fixer cache file. Both
+      # tools invalidate entries themselves when files, configuration or tool versions change.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            var/cache/phpstan
+            .php-cs-fixer.cache
+          key: tools-${{ matrix.os }}-${{ matrix.php }}-${{ github.sha }}
+          restore-keys: tools-${{ matrix.os }}-${{ matrix.php }}-
       - run: composer test
       - run: composer analyse
       - run: composer style
+
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: test
+          MYSQL_USER: test
+          MYSQL_PASSWORD: test
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+        ports:
+          - 33306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -utest -ptest"
+          --health-interval=2s
+          --health-timeout=3s
+          --health-retries=30
+    env:
+      TEST_DB_HOST: 127.0.0.1
+      TEST_DB_PORT: '33306'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: extensions-cache
+        uses: shivammathur/cache-extensions@0769e8b0c165c62888174c0fe66557ca1616ae45 # 1.15.12
+        with:
+          php-version: '8.5'
+          extensions: dom, mbstring, pcntl, posix, sockets, xml, xmlwriter
+          key: php-extensions-v1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.extensions-cache.outputs.dir }}
+          key: ${{ steps.extensions-cache.outputs.key }}
+          restore-keys: ${{ steps.extensions-cache.outputs.key }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: dom, mbstring, pcntl, posix, sockets, xml, xmlwriter
+          coverage: none
+          tools: composer:v2
+      - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
+        with:
+          composer-options: --prefer-dist
+      - run: composer test:database

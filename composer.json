@@ -1,34 +1,51 @@
 {
     "name": "rogervila/slim-amphp-bridge",
-    "description": "Run a persistent Slim 4 application on an AmPHP HTTP server.",
+    "description": "Run a persistent Slim 4 application on an AmPHP HTTP server, with an optional production platform kit (cluster runtime, middleware, health checks, MySQL pools, HTTP client, cache, logging, PHP-DI wiring and test helpers).",
     "type": "library",
     "license": "MIT",
+    "keywords": ["slim", "amphp", "async", "http-server", "psr-7", "psr-15", "cluster", "php-di"],
     "require": {
         "php": ">=8.2",
         "amphp/amp": "^3.0",
         "amphp/http": "^2.0",
         "amphp/http-server": "^3.0",
         "amphp/socket": "^2.0",
+        "amphp/sync": "^2.0",
         "nyholm/psr7": "^1.8",
         "psr/http-factory": "^1.0",
         "psr/http-message": "^1.1 || ^2.0",
         "psr/http-server-handler": "^1.0",
+        "psr/http-server-middleware": "^1.0",
         "psr/log": "^3.0",
-        "slim/slim": "^4.14"
+        "slim/slim": "^4.16"
     },
     "require-dev": {
-        "amphp/http-client": "^5.0",
+        "amphp/cache": "^2.0",
+        "amphp/cluster": "^2.1",
+        "amphp/http-client": "^5.3",
+        "amphp/log": "^2.0",
+        "amphp/mysql": "^3.1",
         "amphp/process": "^2.0",
         "friendsofphp/php-cs-fixer": "^3.0",
+        "monolog/monolog": "^3.9",
+        "php-di/php-di": "^7.1",
         "php-di/slim-bridge": "^3.4",
         "phpstan/phpstan": "^2.0",
-        "phpunit/phpunit": "^11.0"
+        "phpunit/phpunit": "^11.0",
+        "vlucas/phpdotenv": "^5.6"
     },
     "suggest": {
-        "amphp/http-client": "For non-blocking outbound HTTP requests.",
-        "amphp/mysql": "For non-blocking MySQL access.",
+        "amphp/cache": "Cache\\CacheFactory: bounded in-memory caches with stampede protection.",
+        "amphp/cluster": "Server\\ClusterServerFactory, Runtime\\Runtime and Logging\\LoggerFactory: multi-worker serving and cluster logging.",
+        "amphp/http-client": "HttpClient\\HttpClientFactory: shared outbound client with timeouts and connection limits.",
+        "amphp/log": "Logging\\LoggerFactory: non-blocking log output.",
+        "amphp/mysql": "Database\\* and the pool health probes: lazy MySQL pools per credential.",
         "amphp/parallel": "For CPU-bound work or isolating blocking dependencies.",
-        "amphp/redis": "For non-blocking Redis access."
+        "amphp/redis": "For non-blocking Redis access.",
+        "monolog/monolog": "Logging\\LoggerFactory: structured JSON/line logs.",
+        "php-di/php-di": "Container\\* and App\\SlimApplicationFactory: (compiled) PHP-DI wiring of the platform.",
+        "phpunit/phpunit": "Testing\\*: assertions and helpers for application test suites.",
+        "vlucas/phpdotenv": "Runtime\\Runtime::loadDotenv(): optional .env file for local development."
     },
     "autoload": {
         "psr-4": {
@@ -41,13 +58,24 @@
             "Rogervila\\SlimAmphpBridge\\Tests\\": "tests/"
         }
     },
+    "bin": [
+        "bin/slim-amphp-load"
+    ],
     "scripts": {
         "analyse": "phpstan analyse",
-        "style": "php-cs-fixer check --diff --using-cache=no",
-        "test": "phpunit"
+        "style": "php-cs-fixer check --diff",
+        "style:fix": "php-cs-fixer fix",
+        "test": "phpunit",
+        "test:database": "phpunit --group database"
     },
     "archive": {
-        "exclude": ["/examples/", "/tmp/", "/vendor/", "/composer.lock", "*.phar"]
+        "exclude": ["/examples/", "/tmp/", "/vendor/", "/composer.lock", "*.phar", "/docker-compose.yml"]
+    },
+    "extra": {
+        "branch-alias": {
+            "dev-feat/improvements": "1.1.x-dev",
+            "dev-main": "1.1.x-dev"
+        }
     },
     "config": {
         "sort-packages": true
