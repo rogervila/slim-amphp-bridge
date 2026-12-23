@@ -36,7 +36,8 @@ a server-assigned string ID, a title, and a `completed` flag that defaults to
 `false`. The store lives in memory and resets when the server restarts.
 
 The routes use `[TodoController::class, 'method']`. PHP-DI shares one controller
-per app and injects route arguments by name. [PHP-DI Slim integration](https://php-di.org/doc/frameworks/slim.html)
+per app. Slim's `RequestResponseNamedArgs` strategy passes the request, the
+response, then route arguments by name.
 [Route definitions](examples/routes.php) · [Todo controller](examples/src/TodoController.php)
 
 | Request | Success |

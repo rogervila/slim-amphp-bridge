@@ -7,3 +7,5 @@ tmp/
 /.php-cs-fixer.cache
 /.phpunit.cache/
 /var/
+.code-review-graph/
+graphify*

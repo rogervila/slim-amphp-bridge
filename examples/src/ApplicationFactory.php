@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace Rogervila\SlimAmphpBridge\Example;
 
-use DI\Bridge\Slim\Bridge;
 use DI\Container;
 use Nyholm\Psr7\Factory\Psr17Factory;
-use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -15,6 +13,7 @@ use Rogervila\SlimAmphpBridge\Contract\ApplicationFactoryInterface;
 use Slim\App;
 use Slim\Exception\HttpException;
 use Slim\Exception\HttpMethodNotAllowedException;
+use Slim\Handlers\Strategies\RequestResponseNamedArgs;
 use Throwable;
 
 final class ApplicationFactory implements ApplicationFactoryInterface
@@ -23,9 +22,8 @@ final class ApplicationFactory implements ApplicationFactoryInterface
     public function create(): App
     {
         $factory = new Psr17Factory();
-        $container = new Container();
-        $container->set(ResponseFactoryInterface::class, $factory);
-        $app = Bridge::create($container);
+        $app = new App($factory, new Container());
+        $app->getRouteCollector()->setDefaultInvocationStrategy(new RequestResponseNamedArgs());
         require_once __DIR__ . '/../routes.php';
         registerTodoRoutes($app);
 
