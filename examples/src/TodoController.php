@@ -16,12 +16,12 @@ final class TodoController
 
     private int $nextId = 1;
 
-    public function redirectToIndex(ResponseInterface $response): ResponseInterface
+    public function redirectToIndex(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
         return ResponseAs::redirect($response, '/todos');
     }
 
-    public function index(ResponseInterface $response): ResponseInterface
+    public function index(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
         $todos = array_map(static fn (Todo $todo) => (array) $todo, array_values($this->todos));
 
@@ -44,7 +44,7 @@ final class TodoController
         return ResponseAs::json($response, (array) $todo, status: 201)->withHeader('Location', '/todos/' . $id);
     }
 
-    public function show(string $id, ResponseInterface $response): ResponseInterface
+    public function show(ServerRequestInterface $request, ResponseInterface $response, string $id): ResponseInterface
     {
         $todo = $this->todos[$id] ?? null;
         if ($todo === null) {
@@ -55,9 +55,9 @@ final class TodoController
     }
 
     public function update(
-        string $id,
         ServerRequestInterface $request,
         ResponseInterface $response,
+        string $id,
     ): ResponseInterface {
         $todo = $this->todos[$id] ?? null;
         if ($todo === null) {
@@ -78,7 +78,7 @@ final class TodoController
         return ResponseAs::json($response, (array) $todo);
     }
 
-    public function delete(string $id, ResponseInterface $response): ResponseInterface
+    public function delete(ServerRequestInterface $request, ResponseInterface $response, string $id): ResponseInterface
     {
         if (!isset($this->todos[$id])) {
             return self::error($response, 404, 'Todo not found.');
