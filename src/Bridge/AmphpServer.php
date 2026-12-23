@@ -70,7 +70,7 @@ final class AmphpServer
         $stopped = $this->stopped;
 
         try {
-            $stopped?->getFuture()->await($shutdown);
+            $stopped->getFuture()->await($shutdown);
         } catch (CancelledException) {
             // Cancellation requests graceful shutdown.
         } finally {
