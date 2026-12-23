@@ -9,3 +9,47 @@ tmp/
 /var/
 .code-review-graph/
 graphify*
+# >>> code-review-graph install files >>>
+# Added by `code-review-graph install --gitignore`. `uninstall` removes this block.
+/.claude/settings.json
+/.claude/skills/debug-issue/
+/.claude/skills/explore-codebase/
+/.claude/skills/refactor-safely/
+/.claude/skills/review-changes/
+/.codebuddy/settings.json
+/.codebuddy/skills/debug-issue/
+/.codebuddy/skills/explore-codebase/
+/.codebuddy/skills/refactor-safely/
+/.codebuddy/skills/review-changes/
+/.cursor/mcp.json
+/.cursorrules
+/.gemini/hooks/crg-session-start.sh
+/.gemini/hooks/crg-update.sh
+/.gemini/settings.json
+/.gemini/settings.json.bak
+/.gemini/skills/debug-issue/
+/.gemini/skills/explore-codebase/
+/.gemini/skills/refactor-safely/
+/.gemini/skills/review-changes/
+/.github/instructions/code-review-graph.instructions.md
+/.kiro/settings/mcp.json
+/.kiro/steering/code-review-graph.md
+/.mcp.json
+/.qoder/mcp.json
+/.qoder/settings.json
+/.qoder/skills/build-graph/
+/.qoder/skills/debug-issue/
+/.qoder/skills/explore-codebase/
+/.qoder/skills/refactor-safely/
+/.qoder/skills/review-changes/
+/.qoder/skills/review-delta/
+/.qoder/skills/review-pr/
+/.vscode/mcp.json
+/.windsurfrules
+/AGENTS.md
+/CLAUDE.md
+/CODEBUDDY.md
+/GEMINI.md
+/QODER.md
+/opencode.jsonc
+# <<< code-review-graph install files <<<
